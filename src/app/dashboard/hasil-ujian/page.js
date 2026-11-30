@@ -4,18 +4,29 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
+import { filterByPeriod, PERIOD_OPTIONS } from "@/lib/utils";
 import { DashboardLayout } from "@/components/layout";
 import { BookOpen, User, Calendar, Users, Eye, Search } from "lucide-react";
 
 export default function HasilUjianPage() {
   const [searchTerm, setSearchTerm] = useState("");
+  const [periodFilter, setPeriodFilter] = useState("pekan_ini");
   const router = useRouter();
 
   const { data: examsData, error, isLoading } = useSWR("/api/hasil-ujian", fetcher);
   
   const exams = Array.isArray(examsData) ? examsData : [];
 
-  const filteredExams = exams.filter(
+  const counts = {
+    pekan_ini: filterByPeriod(exams, "pekan_ini").length,
+    bulan_ini: filterByPeriod(exams, "bulan_ini").length,
+    tahun_ini: filterByPeriod(exams, "tahun_ini").length,
+    semua: exams.length,
+  };
+
+  const periodFiltered = filterByPeriod(exams, periodFilter);
+
+  const filteredExams = periodFiltered.filter(
     (tes) =>
       tes.nama_ujian.toLowerCase().includes(searchTerm.toLowerCase()) ||
       tes.nama_mapel.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -24,7 +35,7 @@ export default function HasilUjianPage() {
 
   return (
     <DashboardLayout>
-      <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Hasil Ujian</h1>
           <p className="text-gray-600">
@@ -32,15 +43,45 @@ export default function HasilUjianPage() {
           </p>
         </div>
 
-        <div className="relative w-full md:w-72">
-          <input
-            type="text"
-            placeholder="Cari ujian, mapel, atau kelas..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
-          />
-          <Search className="absolute left-3 top-2.5 text-gray-400" size={18} />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">
+          {/* FILTER PERIODE */}
+          <div className="inline-flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 overflow-x-auto">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setPeriodFilter(opt.value)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                  periodFilter === opt.value
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
+                }`}
+                title={opt.desc}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    periodFilter === opt.value
+                      ? "bg-emerald-700 text-white"
+                      : "bg-gray-200 text-gray-600"
+                  }`}
+                >
+                  {counts[opt.value]}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <input
+              type="text"
+              placeholder="Cari ujian, mapel, kelas..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none bg-white"
+            />
+            <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
+          </div>
         </div>
       </div>
 
@@ -59,6 +100,27 @@ export default function HasilUjianPage() {
           <p className="text-gray-500">
             Anda belum membuat jadwal ujian apapun.
           </p>
+        </div>
+      ) : filteredExams.length === 0 ? (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-12 text-center">
+          <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+            <BookOpen size={24} className="text-gray-400" />
+          </div>
+          <h3 className="text-lg font-medium text-gray-900">
+            Tidak ada ujian pada periode ini
+          </h3>
+          <p className="text-gray-500 text-sm mt-1 mb-4">
+            Tidak ada ujian yang cocok dengan filter periode atau pencarian Anda.
+          </p>
+          <button
+            onClick={() => {
+              setPeriodFilter("semua");
+              setSearchTerm("");
+            }}
+            className="text-emerald-600 hover:underline text-sm font-medium"
+          >
+            Tampilkan semua ujian
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
