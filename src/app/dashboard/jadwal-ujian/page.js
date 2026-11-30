@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import useSWR from "swr";
 import { useRouter } from "next/navigation";
 import { DashboardLayout } from "@/components/layout";
@@ -23,6 +24,31 @@ export default function JadwalUjianSiswaPage() {
     mutate,
   } = useSWR("/api/jadwal-ujian-siswa", fetcher);
   const jadwal = Array.isArray(jadwalData) ? jadwalData : [];
+  const [activeTab, setActiveTab] = useState("semua"); // "semua" | "berjalan" | "belum_mulai" | "selesai"
+
+  const counts = {
+    semua: jadwal.length,
+    berjalan: jadwal.filter(
+      (t) => t.status === "tersedia" || t.status === "sedang_mengerjakan",
+    ).length,
+    belum_mulai: jadwal.filter((t) => t.status === "belum_mulai").length,
+    selesai: jadwal.filter((t) => t.status === "selesai").length,
+  };
+
+  const filteredJadwal = jadwal.filter((tes) => {
+    if (activeTab === "berjalan") {
+      return (
+        tes.status === "tersedia" || tes.status === "sedang_mengerjakan"
+      );
+    }
+    if (activeTab === "belum_mulai") {
+      return tes.status === "belum_mulai";
+    }
+    if (activeTab === "selesai") {
+      return tes.status === "selesai";
+    }
+    return true; // "semua"
+  });
 
   const handleMulai = (id_tes, status, id_ikut_ujian) => {
     if (status === "tersedia") {
@@ -98,6 +124,95 @@ export default function JadwalUjianSiswaPage() {
         </p>
       </div>
 
+      {/* FILTER TABS */}
+      {!isLoading && jadwal.length > 0 && (
+        <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1">
+          <button
+            onClick={() => setActiveTab("semua")}
+            className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === "semua"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200"
+            }`}
+          >
+            <span>Semua Terkini</span>
+            <span
+              className={`text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === "semua"
+                  ? "bg-emerald-700 text-white"
+                  : "bg-gray-100 text-gray-600"
+              }`}
+            >
+              {counts.semua}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("berjalan")}
+            className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === "berjalan"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200"
+            }`}
+          >
+            <span className="relative flex h-2 w-2 mr-0.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+            </span>
+            <span>Sedang Berjalan</span>
+            <span
+              className={`text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === "berjalan"
+                  ? "bg-emerald-700 text-white"
+                  : "bg-gray-100 text-gray-600"
+              }`}
+            >
+              {counts.berjalan}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("belum_mulai")}
+            className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === "belum_mulai"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200"
+            }`}
+          >
+            <span>Belum Mulai</span>
+            <span
+              className={`text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === "belum_mulai"
+                  ? "bg-emerald-700 text-white"
+                  : "bg-gray-100 text-gray-600"
+              }`}
+            >
+              {counts.belum_mulai}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("selesai")}
+            className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === "selesai"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200"
+            }`}
+          >
+            <span>Selesai</span>
+            <span
+              className={`text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === "selesai"
+                  ? "bg-emerald-700 text-white"
+                  : "bg-gray-100 text-gray-600"
+              }`}
+            >
+              {counts.selesai}
+            </span>
+          </button>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="flex justify-center p-12">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-500"></div>
@@ -116,12 +231,35 @@ export default function JadwalUjianSiswaPage() {
           </div>
           <h3 className="text-lg font-medium text-gray-900">Tidak ada ujian</h3>
           <p className="text-gray-500">
-            Saat ini tidak ada jadwal ujian untuk kelas Anda.
+            Saat ini tidak ada jadwal ujian terkini untuk kelas Anda.
+          </p>
+        </div>
+      ) : filteredJadwal.length === 0 ? (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-12 text-center">
+          <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+            <BookOpen size={24} className="text-gray-400" />
+          </div>
+          <h3 className="text-lg font-medium text-gray-900">
+            {activeTab === "berjalan"
+              ? "Tidak ada ujian yang sedang berjalan saat ini"
+              : activeTab === "belum_mulai"
+                ? "Tidak ada ujian yang belum dimulai"
+                : activeTab === "selesai"
+                  ? "Belum ada ujian yang selesai"
+                  : "Tidak ada ujian"}
+          </h3>
+          <p className="text-gray-500 text-sm mt-2">
+            <button
+              onClick={() => setActiveTab("semua")}
+              className="text-emerald-600 hover:underline font-medium"
+            >
+              Tampilkan semua jadwal ujian
+            </button>
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {jadwal.map((tes) => (
+          {filteredJadwal.map((tes) => (
             <div
               key={tes.id}
               className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 flex flex-col"

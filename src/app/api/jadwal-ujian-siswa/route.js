@@ -26,13 +26,18 @@ export async function GET(request) {
     const kelasSiswa = siswa.jurusan;
     const jurusanSiswa = siswa.id_jurusan;
 
+    const now = new Date();
+    // Samakan filter dengan /dashboard: hanya menampilkan ujian terkini (1 minggu terakhir s/d yang akan datang)
+    const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
     // Get all tests for this class and major
     const tesList = await prisma.trGuruTes.findMany({
       where: {
         kelas: kelasSiswa,
         jurusan: jurusanSiswa,
+        terlambat: { gte: oneWeekAgo },
       },
-      orderBy: { tgl_mulai: "desc" }
+      orderBy: { tgl_mulai: "asc" }
     });
 
     // Get the student's ikut_ujian records
@@ -49,8 +54,6 @@ export async function GET(request) {
     const mapels = await prisma.mapel.findMany();
     const guruMap = Object.fromEntries(gurus.map(g => [g.id, g.nama]));
     const mapelMap = Object.fromEntries(mapels.map(m => [m.id, m.nama]));
-
-    const now = new Date();
 
     const result = tesList.map(tes => {
       const ikut = ikutMap[tes.id];
