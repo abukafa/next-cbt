@@ -126,7 +126,7 @@ export default function JadwalUjianSiswaPage() {
 
       {/* FILTER TABS */}
       {!isLoading && jadwal.length > 0 && (
-        <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 mb-6 overflow-x-auto pb-1 no-scrollbar">
           <button
             onClick={() => setActiveTab("semua")}
             className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap ${

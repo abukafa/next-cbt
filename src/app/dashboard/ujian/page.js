@@ -333,7 +333,7 @@ export default function UjianPage() {
   };
 
   const periodFilterControl = (
-    <div className="inline-flex items-center bg-white p-1 rounded-lg border border-gray-300 shadow-sm overflow-x-auto">
+    <div className="inline-flex items-center bg-white p-1 rounded-lg border border-gray-300 shadow-sm overflow-x-auto no-scrollbar">
       {PERIOD_OPTIONS.map((opt) => (
         <button
           key={opt.value}

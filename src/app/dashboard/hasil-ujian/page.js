@@ -45,7 +45,7 @@ export default function HasilUjianPage() {
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">
           {/* FILTER PERIODE */}
-          <div className="inline-flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 overflow-x-auto">
+          <div className="inline-flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 overflow-x-auto no-scrollbar">
             {PERIOD_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
