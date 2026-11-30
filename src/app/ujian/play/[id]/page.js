@@ -12,6 +12,11 @@ import {
   X,
 } from "lucide-react";
 
+const cleanHtml = (rawHtml) => {
+  if (!rawHtml) return "";
+  return rawHtml.replace(/&nbsp;|\u00a0/g, " ");
+};
+
 export default function CBTPlayerPage({ params }) {
   const { id } = use(params);
   const router = useRouter();
@@ -489,7 +494,7 @@ export default function CBTPlayerPage({ params }) {
       {/* MAIN CONTENT */}
       <div className="flex-1 max-w-7xl mx-auto w-full flex flex-col md:flex-row gap-6 p-4">
         {/* SOAL AREA */}
-        <main className="flex-1 bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col">
+        <main className="flex-1 min-w-0 bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col">
           {/* Soal Header */}
           <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50 rounded-t-xl">
             <span className="font-bold text-gray-700">
@@ -501,7 +506,7 @@ export default function CBTPlayerPage({ params }) {
           </div>
 
           {/* Soal Body */}
-          <div className="p-6 flex-1 overflow-y-auto">
+          <div className="p-6 flex-1 overflow-y-auto overflow-x-hidden">
             {currentQ?.file && (
               <div className="mb-6">
                 {currentQ.tipe_file?.includes("image") ? (
@@ -521,8 +526,8 @@ export default function CBTPlayerPage({ params }) {
             )}
 
             <div
-              className="prose max-w-none text-gray-800 text-lg mb-8 leading-relaxed"
-              dangerouslySetInnerHTML={{ __html: currentQ?.soal || "" }}
+              className="prose max-w-none text-gray-800 text-lg mb-8 leading-relaxed break-words [overflow-wrap:anywhere]"
+              dangerouslySetInnerHTML={{ __html: cleanHtml(currentQ?.soal) }}
             />
 
             {/* Options */}
@@ -571,10 +576,10 @@ export default function CBTPlayerPage({ params }) {
                         onChange={() => handleAnswer(currentQ.id, opt)}
                       />
                     </div>
-                    <div className="flex-1 text-gray-800 font-medium pt-0.5 select-none">
+                    <div className="flex-1 min-w-0 text-gray-800 font-medium pt-0.5 select-none">
                       <div className="flex gap-2">
-                        <span className="font-bold">{opt}.</span>
-                        <div className="flex flex-col gap-2">
+                        <span className="font-bold flex-shrink-0">{opt}.</span>
+                        <div className="flex flex-col gap-2 min-w-0 flex-1">
                           {optMedia && !isCorruptedMedia && (
                             <img
                               src={`/uploads/${optMedia}`}
@@ -584,8 +589,8 @@ export default function CBTPlayerPage({ params }) {
                             />
                           )}
                           <div
-                            dangerouslySetInnerHTML={{ __html: optText }}
-                            className="prose-sm max-w-none inline-block m-0 p-0"
+                            dangerouslySetInnerHTML={{ __html: cleanHtml(optText) }}
+                            className="prose-sm max-w-none inline-block m-0 p-0 break-words [overflow-wrap:anywhere]"
                           />
                         </div>
                       </div>

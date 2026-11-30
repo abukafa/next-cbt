@@ -144,3 +144,54 @@ export function downloadCSV(data, filename = "export.csv") {
   a.download = filename;
   a.click();
 }
+
+// Filter options for exam periods
+export const PERIOD_OPTIONS = [
+  { value: "pekan_ini", label: "Pekan Ini", desc: "7 hari ke belakang & 7 hari ke depan" },
+  { value: "bulan_ini", label: "Bulan Ini", desc: "1 bulan ke belakang & 1 bulan ke depan" },
+  { value: "tahun_ini", label: "Tahun Ini", desc: "1 tahun ke belakang" },
+  { value: "semua", label: "Semua", desc: "Semua data" },
+];
+
+/**
+ * Filter items by date period (tgl_mulai / terlambat)
+ * - pekan_ini: 7 hari ke belakang & 7 hari ke depan
+ * - bulan_ini: 30 hari ke belakang & 30 hari ke depan
+ * - tahun_ini: 365 hari ke belakang
+ * - semua: tanpa filter tanggal
+ */
+export function filterByPeriod(items, period = "pekan_ini") {
+  if (!Array.isArray(items)) return [];
+  if (period === "semua") return items;
+
+  const now = new Date();
+
+  return items.filter((item) => {
+    const tglMulai = item.tgl_mulai ? new Date(item.tgl_mulai) : null;
+    const terlambat = item.terlambat ? new Date(item.terlambat) : null;
+
+    if (!tglMulai && !terlambat) return true;
+
+    const examStart = tglMulai || terlambat;
+    const examEnd = terlambat || tglMulai;
+
+    if (period === "pekan_ini") {
+      const rangeStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const rangeEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      return examEnd >= rangeStart && examStart <= rangeEnd;
+    }
+
+    if (period === "bulan_ini") {
+      const rangeStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+      const rangeEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      return examEnd >= rangeStart && examStart <= rangeEnd;
+    }
+
+    if (period === "tahun_ini") {
+      const rangeStart = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+      return examEnd >= rangeStart;
+    }
+
+    return true;
+  });
+}
