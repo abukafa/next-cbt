@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
@@ -21,9 +21,6 @@ export default function BankSoalPage() {
   const { data: kelasData } = useSWR("/api/kelas", fetcher);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
-
-  const [filterMapel, setFilterMapel] = useState("");
-  const [filterKelas, setFilterKelas] = useState("");
 
   // Import states
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -309,39 +306,38 @@ export default function BankSoalPage() {
 
   const dataToDisplay = Array.isArray(soalData) ? soalData : [];
 
-  const filteredData = dataToDisplay.filter((item) => {
-    let match = true;
-    if (filterMapel && item.id_mapel?.toString() !== filterMapel) match = false;
-    if (filterKelas && item.id_kelas?.toString() !== filterKelas) match = false;
-    return match;
-  });
+  const tableFilters = useMemo(() => {
+    const mapelFilterOptions = (
+      Array.isArray(mapelData)
+        ? [...mapelData].sort((a, b) => a.nama.localeCompare(b.nama))
+        : []
+    ).map((m) => ({
+      value: m.id.toString(),
+      label: m.nama,
+    }));
 
-  const customFilters = (
-    <div className="hidden md:flex gap-2">
-      <select
-        className="w-40 border border-gray-300 rounded px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-        value={filterMapel}
-        onChange={(e) => setFilterMapel(e.target.value)}
-      >
-        {mapelOptions.map((m) => (
-          <option key={m.value} value={m.value}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-      <select
-        className="w-32 border border-gray-300 rounded px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-        value={filterKelas}
-        onChange={(e) => setFilterKelas(e.target.value)}
-      >
-        {kelasOptions.map((k) => (
-          <option key={k.value} value={k.value}>
-            {k.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
+    const kelasFilterOptions = (Array.isArray(kelasData) ? kelasData : []).map(
+      (k) => ({
+        value: k.id.toString(),
+        label: `Kelas ${k.kelas}`,
+      }),
+    );
+
+    return [
+      {
+        key: "id_mapel",
+        label: "Semua Mapel",
+        className: "min-w-[160px]",
+        options: mapelFilterOptions,
+      },
+      {
+        key: "id_kelas",
+        label: "Semua Kelas",
+        className: "min-w-[130px]",
+        options: kelasFilterOptions,
+      },
+    ];
+  }, [mapelData, kelasData]);
 
   return (
     <DashboardLayout>
@@ -364,11 +360,11 @@ export default function BankSoalPage() {
 
       <DataTable
         columns={columns}
-        data={filteredData}
+        data={dataToDisplay}
         isLoading={isLoading}
         searchable={true}
         pagination={true}
-        customFilter={customFilters}
+        filters={tableFilters}
       />
 
       <ConfirmDialog

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
 import {
   Search,
   ArrowUpDown,
@@ -11,18 +11,30 @@ import {
   ChevronsLeft,
   ChevronsRight,
   X,
-  Filter,
   RotateCcw,
+  Upload,
+  Download,
 } from "lucide-react";
 import { Button, LoadingSpinner, EmptyState } from "./index";
+
+function buildDefaultFilters(filterDefs = []) {
+  const defaults = {};
+  for (const f of filterDefs) {
+    if (f.defaultValue !== undefined && f.defaultValue !== null && f.defaultValue !== "") {
+      defaults[f.key] = String(f.defaultValue);
+    }
+  }
+  return defaults;
+}
 
 /**
  * Reusable DataTable Component with:
  * - Realtime Search across columns
  * - Column Sorting (ASC / DESC / Reset)
  * - Pagination with customizable page sizes
- * - Custom & Built-in Filters
- * - Action buttons (+ Tambah, Import, Hapus Semua, Custom Actions)
+ * - Flexible multi-select Filters (supports defaultValue, includeAllOption, custom filterFn)
+ * - Optional compact icon-only Import & Export buttons (default: hidden / false)
+ * - Action buttons (+ Tambah, Hapus Semua, Custom Actions)
  * - Responsive UI & Loading/Empty states
  */
 export default function DataTable({
@@ -32,10 +44,16 @@ export default function DataTable({
   subtitle,
   onAdd,
   addLabel = "+ Tambah",
+  showImport = false,
   onImport,
-  importLabel = "⬇ Import",
+  importLabel = "Import Data",
+  importMenu = [], // Optional dropdown items: [{ label, onClick }]
+  showExport = false,
+  onExport,
+  exportLabel = "Export Data",
+  exportMenu = [], // Optional dropdown items: [{ label, onClick }]
   onDeleteAll,
-  deleteAllLabel = "🗑 Hapus Semua",
+  deleteAllLabel = "Hapus Semua",
   actions,
   searchable = true,
   searchPlaceholder = "Cari data...",
@@ -43,12 +61,13 @@ export default function DataTable({
   pageSize = 10,
   pageSizeOptions = [5, 10, 25, 50, 100],
   defaultSort = null, // { key: 'nama', direction: 'asc' }
-  customFilter, // JSX element for custom filters
-  filters = [], // [{ key: 'jurusan', label: 'Semua Jurusan', options: [{ label: 'VII', value: 'VII' }] }]
+  customFilter, // Optional fallback JSX slot
+  filters = [], // [{ key, label, placeholder?, includeAllOption?, defaultValue?, options: [{ label, value }], filterFn?, className? }]
+  onFilterChange, // Optional callback(activeFilters)
   showRowNumber = false,
   isLoading = false,
   emptyMessage = "Tidak ada data",
-  emptySearchMessage = "Tidak ada data yang cocok dengan pencarian",
+  emptySearchMessage = "Tidak ada data yang cocok",
   className = "",
   rowClassName = "",
   onRowClick,
@@ -59,9 +78,28 @@ export default function DataTable({
   // States
   const [searchQuery, setSearchQuery] = useState("");
   const [sortConfig, setSortConfig] = useState(defaultSort);
-  const [activeFilters, setActiveFilters] = useState({});
+  const [activeFilters, setActiveFilters] = useState(() =>
+    buildDefaultFilters(filters),
+  );
   const [currentPage, setCurrentPage] = useState(1);
   const [perPage, setPerPage] = useState(pageSize);
+  const [openMenu, setOpenMenu] = useState(null); // 'import' | 'export' | null
+
+  const menuContainerRef = useRef(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const handleOutsideClick = (e) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target)
+      ) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [openMenu]);
 
   // Reset page when search or filters change
   const handleSearchChange = (e) => {
@@ -77,20 +115,23 @@ export default function DataTable({
   const handleFilterChange = (key, value) => {
     setActiveFilters((prev) => {
       const updated = { ...prev };
-      if (!value) {
+      if (value === "" || value === null || value === undefined) {
         delete updated[key];
       } else {
         updated[key] = value;
       }
+      if (onFilterChange) onFilterChange(updated);
       return updated;
     });
     setCurrentPage(1);
   };
 
   const handleResetFilters = () => {
+    const defaults = buildDefaultFilters(filters);
     setSearchQuery("");
-    setActiveFilters({});
+    setActiveFilters(defaults);
     setCurrentPage(1);
+    if (onFilterChange) onFilterChange(defaults);
   };
 
   // Sorting Handler
@@ -118,25 +159,31 @@ export default function DataTable({
   const filteredData = useMemo(() => {
     let result = safeData;
 
-    // A. Apply Column Dropdown Filters
-    if (Object.keys(activeFilters).length > 0) {
-      result = result.filter((row) => {
-        return Object.entries(activeFilters).every(([filterKey, filterVal]) => {
-          if (!filterVal) return true;
-          const rowVal = row[filterKey];
-          return String(rowVal).toLowerCase() === String(filterVal).toLowerCase();
-        });
-      });
+    // A. Apply Flexible Dropdown Filters
+    if (filters.length > 0) {
+      for (const filterDef of filters) {
+        const filterVal = activeFilters[filterDef.key];
+        if (filterVal === undefined || filterVal === null || filterVal === "") {
+          continue;
+        }
+
+        if (typeof filterDef.filterFn === "function") {
+          result = result.filter((row) => filterDef.filterFn(row, filterVal));
+        } else {
+          result = result.filter((row) => {
+            const rowVal = row[filterDef.key];
+            if (rowVal === undefined || rowVal === null) return false;
+            return (
+              String(rowVal).toLowerCase() === String(filterVal).toLowerCase()
+            );
+          });
+        }
+      }
     }
 
     // B. Apply Realtime Search
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-
-      // Get searchable columns keys
-      const searchableKeys = columns
-        .filter((col) => col.key && col.searchable !== false)
-        .map((col) => col.key);
 
       result = result.filter((row) => {
         // First check explicitly configured searchable columns
@@ -160,7 +207,7 @@ export default function DataTable({
         }
 
         // Also check any general string/number fields in the row object for convenience
-        return Object.entries(row).some(([k, v]) => {
+        return Object.entries(row).some(([, v]) => {
           if (typeof v === "string" || typeof v === "number") {
             return String(v).toLowerCase().includes(q);
           }
@@ -170,7 +217,7 @@ export default function DataTable({
     }
 
     return result;
-  }, [safeData, searchQuery, activeFilters, columns]);
+  }, [safeData, searchQuery, activeFilters, filters, columns]);
 
   // 2. Sort Data
   const sortedData = useMemo(() => {
@@ -217,7 +264,9 @@ export default function DataTable({
 
   // 3. Paginate Data
   const totalItems = sortedData.length;
-  const totalPages = pagination ? Math.max(1, Math.ceil(totalItems / perPage)) : 1;
+  const totalPages = pagination
+    ? Math.max(1, Math.ceil(totalItems / perPage))
+    : 1;
   const validCurrentPage = Math.min(currentPage, totalPages);
 
   const paginatedData = useMemo(() => {
@@ -257,15 +306,60 @@ export default function DataTable({
   const startItem = totalItems === 0 ? 0 : (validCurrentPage - 1) * perPage + 1;
   const endItem = Math.min(validCurrentPage * perPage, totalItems);
 
-  const hasActiveFilterOrSearch =
-    searchQuery.trim().length > 0 || Object.keys(activeFilters).length > 0;
+  // Check whether search or any filter differs from its default value
+  const hasActiveFilterOrSearch = useMemo(() => {
+    if (searchQuery.trim().length > 0) return true;
+    return filters.some((f) => {
+      const defVal =
+        f.defaultValue !== undefined && f.defaultValue !== null
+          ? String(f.defaultValue)
+          : "";
+      const curVal = activeFilters[f.key] ?? "";
+      return curVal !== defVal;
+    });
+  }, [searchQuery, activeFilters, filters]);
+
+  const actionPayload = {
+    filters: activeFilters,
+    data: sortedData,
+    allData: safeData,
+    searchQuery,
+  };
+
+  const handleImportClick = () => {
+    if (importMenu.length > 0) {
+      setOpenMenu((prev) => (prev === "import" ? null : "import"));
+      return;
+    }
+    onImport?.(actionPayload);
+  };
+
+  const handleExportClick = () => {
+    if (exportMenu.length > 0) {
+      setOpenMenu((prev) => (prev === "export" ? null : "export"));
+      return;
+    }
+    onExport?.(actionPayload);
+  };
+
+  const hasHeaderToolbar = Boolean(
+    title || subtitle || onAdd || onDeleteAll || actions,
+  );
+
+  const showControlsBar =
+    searchable ||
+    customFilter ||
+    filters.length > 0 ||
+    pagination ||
+    showImport ||
+    showExport;
 
   return (
     <div
       className={`bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col ${className}`}
     >
       {/* 1. Header Toolbar (Title & Primary Actions) */}
-      {(title || subtitle || onAdd || onImport || onDeleteAll || actions) && (
+      {hasHeaderToolbar && (
         <div className="px-6 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white rounded-t-xl">
           <div>
             {title && (
@@ -280,11 +374,6 @@ export default function DataTable({
 
           <div className="flex items-center gap-2 flex-wrap">
             {actions}
-            {onImport && (
-              <Button size="sm" variant="secondary" onClick={onImport}>
-                {importLabel}
-              </Button>
-            )}
             {onDeleteAll && (
               <Button size="sm" variant="danger" onClick={onDeleteAll}>
                 {deleteAllLabel}
@@ -299,13 +388,17 @@ export default function DataTable({
         </div>
       )}
 
-      {/* 2. Controls Toolbar (Search, Filter, PageSize) */}
-      {(searchable || customFilter || filters.length > 0 || pagination) && (
-        <div className="px-6 py-3.5 bg-gray-50/70 border-b border-gray-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3 text-sm">
-          {/* Left: Search & Filters */}
-          <div className="flex items-center gap-2.5 flex-1 flex-wrap">
+      {/* 2. Controls Toolbar (Search, Flexible Select Filters, Compact Import/Export Icons, PageSize) */}
+      {showControlsBar && (
+        <div
+          className={`px-4 sm:px-6 py-3.5 bg-gray-50/70 border-b border-gray-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-sm ${
+            !hasHeaderToolbar ? "rounded-t-xl" : ""
+          }`}
+        >
+          {/* Left: Search & Select Filters */}
+          <div className="flex items-center gap-2 flex-1 flex-wrap">
             {searchable && (
-              <div className="relative min-w-[220px] max-w-xs flex-1">
+              <div className="relative min-w-[200px] max-w-xs flex-1">
                 <Search
                   size={16}
                   className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
@@ -319,6 +412,7 @@ export default function DataTable({
                 />
                 {searchQuery && (
                   <button
+                    type="button"
                     onClick={handleClearSearch}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100"
                     title="Hapus pencarian"
@@ -329,33 +423,45 @@ export default function DataTable({
               </div>
             )}
 
-            {/* Built-in Filter Dropdowns */}
-            {filters.map((f) => (
-              <div key={f.key} className="relative min-w-[130px]">
-                <select
-                  value={activeFilters[f.key] || ""}
-                  onChange={(e) => handleFilterChange(f.key, e.target.value)}
-                  className="w-full py-2 pl-3 pr-8 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer text-gray-700"
-                >
-                  <option value="">{f.label || `Semua ${f.key}`}</option>
-                  {f.options.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
+            {/* Flexible Select Filters (supports multiple dropdowns) */}
+            {filters.map((f) => {
+              const includeAll = f.includeAllOption !== false;
+              const currentValue = activeFilters[f.key] ?? "";
+              const placeholderText =
+                f.placeholder || f.label || `Semua ${f.key}`;
 
-            {/* Custom Filter Slot */}
+              return (
+                <div
+                  key={f.key}
+                  className={`relative ${f.className || "min-w-[140px]"}`}
+                >
+                  <select
+                    aria-label={f.label || f.key}
+                    value={currentValue}
+                    onChange={(e) => handleFilterChange(f.key, e.target.value)}
+                    className="w-full py-2 pl-3 pr-8 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer text-gray-700"
+                  >
+                    {includeAll && <option value="">{placeholderText}</option>}
+                    {(f.options || []).map((opt) => (
+                      <option key={String(opt.value)} value={String(opt.value)}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+
+            {/* Optional Custom Filter Slot */}
             {customFilter}
 
             {/* Reset Filter Button if active */}
             {hasActiveFilterOrSearch && (
               <button
+                type="button"
                 onClick={handleResetFilters}
                 className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-gray-600 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg transition-colors"
-                title="Reset semua filter dan pencarian"
+                title="Reset filter dan pencarian"
               >
                 <RotateCcw size={12} />
                 <span>Reset</span>
@@ -363,26 +469,108 @@ export default function DataTable({
             )}
           </div>
 
-          {/* Right: Page Size Selector */}
-          {pagination && (
-            <div className="flex items-center gap-2 self-end md:self-auto text-gray-600">
-              <span className="text-xs">Baris per halaman:</span>
-              <select
-                value={perPage}
-                onChange={(e) => {
-                  setPerPage(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="py-1.5 px-2.5 text-xs bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer font-medium text-gray-700"
+          {/* Right: Compact Import/Export Icon Buttons + Page Size */}
+          <div className="flex items-center gap-2.5 self-end lg:self-auto">
+            {(showImport || showExport) && (
+              <div
+                ref={menuContainerRef}
+                className="flex items-center gap-1.5 relative"
               >
-                {pageSizeOptions.map((sz) => (
-                  <option key={sz} value={sz}>
-                    {sz}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+                {showImport && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={handleImportClick}
+                      title={importLabel}
+                      aria-label={importLabel}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-300 bg-white text-gray-600 hover:text-emerald-700 hover:border-emerald-400 hover:bg-emerald-50/70 transition-colors"
+                    >
+                      <Upload size={16} />
+                    </button>
+
+                    {openMenu === "import" && importMenu.length > 0 && (
+                      <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-30">
+                        {importMenu.map((item, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              item.onClick?.(actionPayload);
+                            }}
+                            className="w-full text-left px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-emerald-50 hover:text-emerald-700 transition-colors flex items-center gap-2"
+                          >
+                            {item.icon}
+                            <span>{item.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {showExport && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={handleExportClick}
+                      title={exportLabel}
+                      aria-label={exportLabel}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-300 bg-white text-gray-600 hover:text-emerald-700 hover:border-emerald-400 hover:bg-emerald-50/70 transition-colors"
+                    >
+                      <Download size={16} />
+                    </button>
+
+                    {openMenu === "export" && exportMenu.length > 0 && (
+                      <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-30">
+                        {exportMenu.map((item, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu(null);
+                              item.onClick?.(actionPayload);
+                            }}
+                            className="w-full text-left px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-emerald-50 hover:text-emerald-700 transition-colors flex items-center gap-2"
+                          >
+                            {item.icon}
+                            <span>{item.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {pagination && (
+              <div
+                className={`flex items-center gap-2 text-gray-600 ${
+                  showImport || showExport
+                    ? "pl-2.5 border-l border-gray-200"
+                    : ""
+                }`}
+              >
+                <span className="text-xs whitespace-nowrap">Baris:</span>
+                <select
+                  aria-label="Baris per halaman"
+                  value={perPage}
+                  onChange={(e) => {
+                    setPerPage(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="py-1.5 px-2.5 text-xs bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer font-medium text-gray-700"
+                >
+                  {pageSizeOptions.map((sz) => (
+                    <option key={sz} value={sz}>
+                      {sz}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -406,13 +594,23 @@ export default function DataTable({
               {emptySearchMessage}
             </h4>
             <p className="text-xs text-gray-500 max-w-sm mx-auto mb-4">
-              Tidak ditemukan data yang sesuai dengan kata kunci &quot;
-              <span className="font-semibold text-gray-700">{searchQuery}</span>
-              &quot;.
+              {searchQuery.trim() ? (
+                <>
+                  Tidak ditemukan data yang sesuai dengan kata kunci &quot;
+                  <span className="font-semibold text-gray-700">
+                    {searchQuery}
+                  </span>
+                  &quot;.
+                </>
+              ) : (
+                "Tidak ditemukan data yang sesuai dengan filter yang dipilih."
+              )}
             </p>
-            <Button size="sm" variant="secondary" onClick={handleResetFilters}>
-              Reset Pencarian
-            </Button>
+            {hasActiveFilterOrSearch && (
+              <Button size="sm" variant="secondary" onClick={handleResetFilters}>
+                Reset Filter
+              </Button>
+            )}
           </div>
         ) : (
           <table className="w-full text-left border-collapse">
@@ -534,9 +732,11 @@ export default function DataTable({
       {pagination && !isLoading && totalItems > 0 && (
         <div className="px-6 py-3.5 bg-gray-50/60 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-600">
           <div>
-            Menampilkan <span className="font-semibold text-gray-800">{startItem}</span> -{" "}
+            Menampilkan{" "}
+            <span className="font-semibold text-gray-800">{startItem}</span> -{" "}
             <span className="font-semibold text-gray-800">{endItem}</span> dari{" "}
-            <span className="font-semibold text-gray-800">{totalItems}</span> data
+            <span className="font-semibold text-gray-800">{totalItems}</span>{" "}
+            data
             {safeData.length !== totalItems && (
               <span className="text-gray-400 ml-1">
                 (difilter dari {safeData.length} total)
@@ -547,6 +747,7 @@ export default function DataTable({
           <div className="flex items-center gap-1">
             {/* First Page */}
             <button
+              type="button"
               onClick={() => setCurrentPage(1)}
               disabled={validCurrentPage === 1}
               className="p-1.5 rounded-md hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent transition-colors text-gray-600"
@@ -557,6 +758,7 @@ export default function DataTable({
 
             {/* Prev Page */}
             <button
+              type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={validCurrentPage === 1}
               className="p-1.5 rounded-md hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent transition-colors text-gray-600"
@@ -583,6 +785,7 @@ export default function DataTable({
                 return (
                   <button
                     key={`page-${p}`}
+                    type="button"
                     onClick={() => setCurrentPage(p)}
                     className={`min-w-[28px] h-7 px-2 text-xs font-semibold rounded-md transition-all ${
                       isActive
@@ -598,6 +801,7 @@ export default function DataTable({
 
             {/* Next Page */}
             <button
+              type="button"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={validCurrentPage === totalPages}
               className="p-1.5 rounded-md hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent transition-colors text-gray-600"
@@ -608,6 +812,7 @@ export default function DataTable({
 
             {/* Last Page */}
             <button
+              type="button"
               onClick={() => setCurrentPage(totalPages)}
               disabled={validCurrentPage === totalPages}
               className="p-1.5 rounded-md hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent transition-colors text-gray-600"

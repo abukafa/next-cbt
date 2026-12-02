@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
 import { DashboardLayout } from "@/components/layout";
@@ -257,6 +257,35 @@ export default function SiswaPage() {
     },
   ];
 
+  const tableFilters = useMemo(() => {
+    const kelasFilterOptions = (Array.isArray(kelasData) ? kelasData : []).map(
+      (k) => ({
+        value: k.kelas,
+        label: `Kelas ${k.kelas}`,
+      }),
+    );
+
+    return [
+      {
+        key: "jurusan",
+        label: "Semua Kelas",
+        className: "min-w-[130px]",
+        options: kelasFilterOptions,
+      },
+      {
+        key: "hasUser",
+        label: "Semua Status",
+        className: "min-w-[140px]",
+        options: [
+          { value: "active", label: "User Aktif" },
+          { value: "inactive", label: "Non-aktif" },
+        ],
+        filterFn: (row, val) =>
+          val === "active" ? Boolean(row.hasUser) : !row.hasUser,
+      },
+    ];
+  }, [kelasData]);
+
   return (
     <DashboardLayout>
       <div className="mb-6 flex justify-between items-center flex-wrap gap-4">
@@ -293,7 +322,7 @@ export default function SiswaPage() {
         isLoading={isLoading}
         searchable={true}
         pagination={true}
-        // using our custom Add button above
+        filters={tableFilters}
       />
 
       <Modal
