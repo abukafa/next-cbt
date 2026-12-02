@@ -10,19 +10,26 @@ import {
   Modal,
   Input,
   ConfirmDialog,
+  ImportExcelModal,
 } from "@/components/ui";
+import {
+  exportToExcel,
+  downloadImportTemplate,
+  buildExportFilename,
+  pickExcelField,
+} from "@/lib/excelHelper";
+import { cleanPlainField } from "@/lib/htmlNormalizer";
 
 export default function GuruPage() {
-  const { data: guruData, error, isLoading, mutate } = useSWR("/api/guru", fetcher);
+  const { data: guruData, isLoading, mutate } = useSWR("/api/guru", fetcher);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
 
   const initialForm = { nip: "", nama: "" };
   const [formData, setFormData] = useState(initialForm);
   const [isEdit, setIsEdit] = useState(false);
-
-  // Data fetching handled by SWR
 
   const handleOpenModal = (item = null) => {
     if (item) {
@@ -45,7 +52,6 @@ export default function GuruPage() {
     try {
       const url = isEdit ? `/api/guru/${selectedId}` : "/api/guru";
       const method = isEdit ? "PUT" : "POST";
-
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
@@ -61,6 +67,73 @@ export default function GuruPage() {
     }
   };
 
+  const handleDownloadTemplate = () => {
+    downloadImportTemplate({
+      filename: "template-import-guru.xlsx",
+      sheetName: "Guru",
+      columns: [
+        { header: "NIP", key: "nip", width: 24, asText: true },
+        { header: "Nama", key: "nama", width: 32 },
+      ],
+      sampleRows: [
+        {
+          nip: "198001012005011001",
+          nama: "Budi Santoso, S.Pd",
+        },
+      ],
+    });
+  };
+
+  const handleExportGuru = (rows, activeFilters = {}) => {
+    if (!rows || rows.length === 0) {
+      alert("Tidak ada data guru untuk diekspor.");
+      return;
+    }
+
+    const filterLabels = [];
+    if (activeFilters.hasUser) filterLabels.push(`status-${activeFilters.hasUser}`);
+
+    exportToExcel({
+      rows,
+      sheetName: "Data Guru",
+      filename: buildExportFilename("data-guru", filterLabels),
+      columns: [
+        { header: "NIP", key: "nip", width: 24, asText: true },
+        { header: "Nama", key: "nama", width: 32 },
+        {
+          header: "Status User",
+          width: 14,
+          value: (row) => (row.hasUser ? "Aktif" : "Non-aktif"),
+        },
+      ],
+    });
+  };
+
+  const mapGuruRow = (row) => {
+    const nip = cleanPlainField(pickExcelField(row, ["NIP", "nip"]));
+    const nama = cleanPlainField(
+      pickExcelField(row, ["Nama", "Nama Guru", "Nama Lengkap", "nama"]),
+    );
+    if (!nip || !nama) return null;
+    return { nip, nama };
+  };
+
+  const handleImportGuru = async (validRows) => {
+    const res = await fetch("/api/guru/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validRows),
+    });
+
+    const result = await res.json();
+    if (!res.ok) {
+      throw new Error(result.error || "Gagal melakukan import data guru.");
+    }
+
+    alert(result.message);
+    mutate();
+  };
+
   const handleToggleUserStatus = async (guruId, currentStatus) => {
     try {
       const res = await fetch("/api/guru/user-status", {
@@ -68,8 +141,12 @@ export default function GuruPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "toggle_single", guruId }),
       });
+
       if (res.ok) {
         mutate();
+      } else {
+        const result = await res.json();
+        alert(result.error || "Gagal mengubah status user.");
       }
     } catch (err) {
       console.error(err);
@@ -77,15 +154,11 @@ export default function GuruPage() {
   };
 
   const handleToggleAllUsers = async (targetState) => {
-    if (
-      !confirm(
-        targetState
-          ? "Aktifkan semua user untuk guru yang belum memiliki akun?"
-          : "Non-aktifkan (hapus) semua akun user guru?",
-      )
-    ) {
-      return;
-    }
+    const confirmMsg = targetState
+      ? "Apakah Anda yakin ingin MENGAKTIFKAN semua user guru? (Guru yang belum punya akun akan dibuatkan akun otomatis dengan password NIP)"
+      : "Apakah Anda yakin ingin MENONAKTIFKAN semua user guru? Semua guru tidak akan bisa login!";
+
+    if (!confirm(confirmMsg)) return;
 
     try {
       const res = await fetch("/api/guru/user-status", {
@@ -220,6 +293,30 @@ export default function GuruPage() {
         searchable={true}
         pagination={true}
         filters={tableFilters}
+        showImport={true}
+        importLabel="Import Guru"
+        importMenu={[
+          {
+            label: "Import Excel (.xlsx)",
+            onClick: () => setIsImportModalOpen(true),
+          },
+          {
+            label: "Download Template (.xlsx)",
+            onClick: handleDownloadTemplate,
+          },
+        ]}
+        showExport={true}
+        exportLabel="Export Guru"
+        exportMenu={[
+          {
+            label: "Export Hasil Filter (.xlsx)",
+            onClick: ({ data, filters }) => handleExportGuru(data, filters),
+          },
+          {
+            label: "Export Semua Data (.xlsx)",
+            onClick: ({ allData }) => handleExportGuru(allData, {}),
+          },
+        ]}
       />
 
       <Modal
@@ -257,10 +354,24 @@ export default function GuruPage() {
         </form>
       </Modal>
 
+      <ImportExcelModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        title="Import Data Guru"
+        onDownloadTemplate={handleDownloadTemplate}
+        guides={[
+          "Header kolom yang didukung: NIP dan Nama.",
+          "Angka NIP panjang tetap dibaca sebagai teks (tidak terpotong/berubah notasi ilmiah).",
+          "Guru baru otomatis dibuatkan akun login dengan password berupa NIP (duplikat NIP otomatis dilewati).",
+        ]}
+        mapRow={mapGuruRow}
+        onSubmit={handleImportGuru}
+      />
+
       <ConfirmDialog
         isOpen={isConfirmOpen}
         title="Hapus Data"
-        message="Apakah Anda yakin ingin menghapus guru ini?"
+        message="Apakah Anda yakin ingin menghapus data guru ini? Aksi ini tidak dapat dibatalkan."
         isDangerous={true}
         onCancel={() => setIsConfirmOpen(false)}
         onConfirm={handleDelete}

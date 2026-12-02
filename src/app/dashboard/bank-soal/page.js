@@ -3,29 +3,44 @@
 import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
 import { fetcher } from "@/lib/fetcher";
 import { DashboardLayout } from "@/components/layout";
 import {
   DataTable,
   Button,
   ConfirmDialog,
-  Modal,
   Select,
+  ImportExcelModal,
 } from "@/components/ui";
-import * as XLSX from "xlsx";
+import {
+  exportToExcel,
+  downloadImportTemplate,
+  buildExportFilename,
+  pickExcelField,
+} from "@/lib/excelHelper";
+import { htmlToExcelText, cleanPlainField } from "@/lib/htmlNormalizer";
+
 export default function BankSoalPage() {
   const router = useRouter();
-  const { data: soalData, error, isLoading, mutate } = useSWR("/api/soal", fetcher);
+  const { data: session } = useSession();
+  const userRole = session?.user?.role;
+  const userKonId = session?.user?.kon_id
+    ? String(session.user.kon_id)
+    : "";
+
+  const { data: soalData, isLoading, mutate } = useSWR("/api/soal", fetcher);
   const { data: guruData } = useSWR("/api/guru", fetcher);
   const { data: mapelData } = useSWR("/api/mapel", fetcher);
   const { data: kelasData } = useSWR("/api/kelas", fetcher);
+  const { data: guruMapelData } = useSWR("/api/guru-mapel", fetcher);
+
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
-  // Import states
+  // Import modal states
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-  const [importFile, setImportFile] = useState(null);
-  const [importing, setImporting] = useState(false);
   const [importParams, setImportParams] = useState({
     id_guru: "",
     id_mapel: "",
@@ -34,11 +49,15 @@ export default function BankSoalPage() {
 
   const guruOptions = [
     { value: "", label: "-- Pilih Guru --" },
-    ...(Array.isArray(guruData) ? guruData : []).map((guru) => ({
+    ...(Array.isArray(guruData)
+      ? [...guruData].sort((a, b) => a.nama.localeCompare(b.nama))
+      : []
+    ).map((guru) => ({
       value: guru.id.toString(),
       label: guru.nama,
     })),
   ];
+
   const mapelOptions = [
     { value: "", label: "-- Pilih Mapel --" },
     ...(Array.isArray(mapelData)
@@ -49,6 +68,7 @@ export default function BankSoalPage() {
       label: mapel.nama,
     })),
   ];
+
   const kelasOptions = [
     { value: "", label: "-- Pilih Kelas --" },
     ...(Array.isArray(kelasData) ? kelasData : []).map((kelas) => ({
@@ -56,8 +76,6 @@ export default function BankSoalPage() {
       label: kelas.kelas,
     })),
   ];
-
-  // fetchData is now handled by SWR, so we remove the manual fetchData function.
 
   const handleDelete = async () => {
     try {
@@ -67,6 +85,9 @@ export default function BankSoalPage() {
       if (res.ok) {
         setIsConfirmOpen(false);
         mutate();
+      } else {
+        const result = await res.json();
+        alert(result.error || "Gagal menghapus soal");
       }
     } catch (err) {
       console.error(err);
@@ -76,7 +97,6 @@ export default function BankSoalPage() {
   const handleToggleStatus = async (id, currentBobot) => {
     const newBobot = currentBobot > 0 ? 0 : 1;
 
-    // Optimistic UI update
     if (soalData) {
       mutate(
         soalData.map((item) =>
@@ -94,7 +114,6 @@ export default function BankSoalPage() {
       });
 
       if (!res.ok) {
-        // Revert on error
         const result = await res.json();
         alert(result.error || "Gagal mengubah status soal");
         mutate();
@@ -105,114 +124,164 @@ export default function BankSoalPage() {
     }
   };
 
-  const handleImportSubmit = async (e) => {
-    e.preventDefault();
-    if (!importFile) return;
+  const handleOpenImport = (activeFilters = {}) => {
+    const prefillMapel = activeFilters.id_mapel || "";
+    const prefillKelas = activeFilters.id_kelas || "";
 
-    setImporting(true);
-    try {
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const fileData = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(fileData, { type: "array" });
-        const sheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[sheetName];
-
-        // Convert to JSON
-        // Menggunakan { raw: false } memastikan format tanggal (seperti 20 Mei 1908) dibaca sebagai string sesuai tampilannya di Excel, bukan sebagai serial number Excel
-        const jsonData = XLSX.utils.sheet_to_json(worksheet, { raw: false });
-
-        // Expected columns: soal, opsi_a, opsi_b, opsi_c, opsi_d, opsi_e, jawaban, bobot
-        const mappedData = jsonData
-          .map((row) => ({
-            soal: row["soal"] || row["Soal"] || row["Pertanyaan"] || "",
-            opsi_a:
-              row["opsi_a"] ||
-              row["Opsi A"] ||
-              row["Pilihan A"] ||
-              row["Pil A"] ||
-              row["A"] ||
-              "",
-            opsi_b:
-              row["opsi_b"] ||
-              row["Opsi B"] ||
-              row["Pilihan B"] ||
-              row["Pil B"] ||
-              row["B"] ||
-              "",
-            opsi_c:
-              row["opsi_c"] ||
-              row["Opsi C"] ||
-              row["Pilihan C"] ||
-              row["Pil C"] ||
-              row["C"] ||
-              "",
-            opsi_d:
-              row["opsi_d"] ||
-              row["Opsi D"] ||
-              row["Pilihan D"] ||
-              row["Pil D"] ||
-              row["D"] ||
-              "",
-            opsi_e:
-              row["opsi_e"] ||
-              row["Opsi E"] ||
-              row["Pilihan E"] ||
-              row["Pil E"] ||
-              row["E"] ||
-              "",
-            jawaban:
-              row["jawaban"] ||
-              row["Jawaban"] ||
-              row["Kunci Jawaban"] ||
-              row["Kunci"] ||
-              "A",
-            bobot:
-              row["bobot"] !== undefined
-                ? row["bobot"]
-                : row["Bobot"] !== undefined
-                  ? row["Bobot"]
-                  : 1,
-          }))
-          .filter((r) => r.soal && r.jawaban);
-
-        if (mappedData.length === 0) {
-          alert(
-            "Format Excel salah atau kosong. Pastikan ada kolom soal dan jawaban.",
-          );
-          setImporting(false);
-          return;
-        }
-
-        const payload = {
-          ...importParams,
-          data: mappedData,
-        };
-
-        const res = await fetch("/api/soal/import", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-
-        const result = await res.json();
-        if (res.ok) {
-          alert(result.message);
-          setIsImportModalOpen(false);
-          setImportFile(null);
-          setImportParams({ id_guru: "", id_mapel: "", id_kelas: "" });
-          mutate();
-        } else {
-          alert(result.error || "Gagal melakukan import data");
-        }
-        setImporting(false);
-      };
-      reader.readAsArrayBuffer(importFile);
-    } catch (error) {
-      console.error(error);
-      alert("Terjadi kesalahan membaca file Excel.");
-      setImporting(false);
+    let prefillGuru = userRole === "guru" ? userKonId : "";
+    if (!prefillGuru && prefillMapel && Array.isArray(guruMapelData)) {
+      const rel = guruMapelData.find(
+        (r) => String(r.id_mapel) === String(prefillMapel),
+      );
+      if (rel) prefillGuru = String(rel.id_guru);
     }
+
+    setImportParams({
+      id_guru: prefillGuru,
+      id_mapel: prefillMapel,
+      id_kelas: prefillKelas,
+    });
+    setIsImportModalOpen(true);
+  };
+
+  const handleDownloadTemplate = () => {
+    downloadImportTemplate({
+      filename: "template-import-bank-soal.xlsx",
+      sheetName: "Bank Soal",
+      columns: [
+        { header: "Soal", key: "soal", width: 45 },
+        { header: "Opsi A", key: "opsi_a", width: 24 },
+        { header: "Opsi B", key: "opsi_b", width: 24 },
+        { header: "Opsi C", key: "opsi_c", width: 24 },
+        { header: "Opsi D", key: "opsi_d", width: 24 },
+        { header: "Opsi E", key: "opsi_e", width: 24 },
+        { header: "Jawaban", key: "jawaban", width: 12 },
+        { header: "Bobot", key: "bobot", width: 10 },
+      ],
+      sampleRows: [
+        {
+          soal: "Jika 2x + 4 < 10, maka nilai x yang memenuhi adalah...",
+          opsi_a: "x < 3",
+          opsi_b: "x > 3",
+          opsi_c: "x ≤ 3",
+          opsi_d: "x ≥ 3",
+          opsi_e: "",
+          jawaban: "A",
+          bobot: 1,
+        },
+      ],
+    });
+  };
+
+  const handleExportSoal = async (targetRows, activeFilters = {}) => {
+    if (exporting) return;
+    if (!targetRows || targetRows.length === 0) {
+      alert("Tidak ada data soal untuk diekspor.");
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const query = new URLSearchParams({ export: "1" });
+      if (activeFilters.id_mapel) query.set("id_mapel", activeFilters.id_mapel);
+      if (activeFilters.id_kelas) query.set("id_kelas", activeFilters.id_kelas);
+
+      const res = await fetch(`/api/soal?${query.toString()}`);
+      if (!res.ok) throw new Error("Gagal mengambil data soal lengkap.");
+
+      const fullRows = await res.json();
+      const fullById = new Map(fullRows.map((item) => [item.id, item]));
+
+      // Preserve exact filter, search, and sort order from DataTable
+      const orderedExportRows = targetRows
+        .map((r) => fullById.get(r.id))
+        .filter(Boolean);
+
+      if (orderedExportRows.length === 0) {
+        alert("Tidak ada data soal yang cocok untuk diekspor.");
+        return;
+      }
+
+      const filterLabels = [];
+      if (activeFilters.id_mapel && Array.isArray(mapelData)) {
+        const m = mapelData.find(
+          (item) => String(item.id) === String(activeFilters.id_mapel),
+        );
+        if (m) filterLabels.push(m.nama);
+      }
+      if (activeFilters.id_kelas && Array.isArray(kelasData)) {
+        const k = kelasData.find(
+          (item) => String(item.id) === String(activeFilters.id_kelas),
+        );
+        if (k) filterLabels.push(`kelas-${k.kelas}`);
+      }
+
+      exportToExcel({
+        rows: orderedExportRows,
+        sheetName: "Bank Soal",
+        filename: buildExportFilename("bank-soal", filterLabels),
+        columns: [
+          { header: "Soal", key: "soal_text", width: 50 },
+          { header: "Opsi A", key: "opsi_a_text", width: 26 },
+          { header: "Opsi B", key: "opsi_b_text", width: 26 },
+          { header: "Opsi C", key: "opsi_c_text", width: 26 },
+          { header: "Opsi D", key: "opsi_d_text", width: 26 },
+          { header: "Opsi E", key: "opsi_e_text", width: 26 },
+          { header: "Jawaban", key: "jawaban", width: 10 },
+          { header: "Bobot", key: "bobot", width: 10 },
+          { header: "Mapel", key: "nama_mapel", width: 22 },
+          { header: "Kelas", key: "nama_kelas", width: 12, asText: true },
+          { header: "Guru", key: "nama_guru", width: 24 },
+        ],
+      });
+    } catch (err) {
+      console.error("Export soal error:", err);
+      alert(err.message || "Gagal mengekspor bank soal.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const mapSoalRow = (row) => {
+    const soal = pickExcelField(row, ["Soal", "Pertanyaan", "soal"]);
+    const jawaban = cleanPlainField(
+      pickExcelField(row, ["Jawaban", "Kunci Jawaban", "Kunci", "jawaban"]),
+    ).toUpperCase();
+
+    if (!soal.trim()) return null;
+
+    const bobotRaw = pickExcelField(row, ["Bobot", "bobot"]);
+    const bobotParsed = bobotRaw !== "" ? parseInt(bobotRaw, 10) : 1;
+
+    return {
+      soal,
+      opsi_a: pickExcelField(row, ["Opsi A", "Pilihan A", "Pil A", "A", "opsi_a"]),
+      opsi_b: pickExcelField(row, ["Opsi B", "Pilihan B", "Pil B", "B", "opsi_b"]),
+      opsi_c: pickExcelField(row, ["Opsi C", "Pilihan C", "Pil C", "C", "opsi_c"]),
+      opsi_d: pickExcelField(row, ["Opsi D", "Pilihan D", "Pil D", "D", "opsi_d"]),
+      opsi_e: pickExcelField(row, ["Opsi E", "Pilihan E", "Pil E", "E", "opsi_e"]),
+      jawaban: jawaban || "A",
+      bobot: !isNaN(bobotParsed) && bobotParsed >= 0 ? bobotParsed : 1,
+    };
+  };
+
+  const handleImportSoal = async (validRows) => {
+    const res = await fetch("/api/soal/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...importParams,
+        data: validRows,
+      }),
+    });
+
+    const result = await res.json();
+    if (!res.ok) {
+      throw new Error(result.error || "Gagal melakukan import bank soal.");
+    }
+
+    alert(result.message);
+    mutate();
   };
 
   const columns = [
@@ -236,18 +305,13 @@ export default function BankSoalPage() {
       label: "Pertanyaan",
       key: "soal",
       render: (row) => {
-        // Strip HTML tags for preview
-        let plainText = row.soal.replace(/<[^>]+>/g, "");
-        // Decode common HTML entities
-        plainText = plainText
-          .replace(/&nbsp;/g, " ")
-          .replace(/&amp;/g, "&")
-          .replace(/&lt;/g, "<")
-          .replace(/&gt;/g, ">")
-          .replace(/&quot;/g, '"');
+        const plainText = htmlToExcelText(row.soal, { isOption: false }).replace(
+          /\n+/g,
+          " ",
+        );
 
         return (
-          <div className="truncate max-w-xs">
+          <div className="truncate max-w-xs" title={plainText}>
             {plainText.length > 50
               ? plainText.substring(0, 50) + "..."
               : plainText}
@@ -339,23 +403,17 @@ export default function BankSoalPage() {
     ];
   }, [mapelData, kelasData]);
 
+  const canImportSoal = Boolean(
+    importParams.id_guru && importParams.id_mapel && importParams.id_kelas,
+  );
+
   return (
     <DashboardLayout>
       <div className="mb-6 flex justify-between items-center flex-wrap gap-4">
         <h1 className="text-2xl font-bold text-gray-900">Bank Soal</h1>
-
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            className="hidden md:inline-flex"
-            onClick={() => setIsImportModalOpen(true)}
-          >
-            + Import Excel
-          </Button>
-          <Button onClick={() => router.push("/dashboard/bank-soal/create")}>
-            + Tambah Soal
-          </Button>
-        </div>
+        <Button onClick={() => router.push("/dashboard/bank-soal/create")}>
+          + Tambah Soal
+        </Button>
       </div>
 
       <DataTable
@@ -365,6 +423,30 @@ export default function BankSoalPage() {
         searchable={true}
         pagination={true}
         filters={tableFilters}
+        showImport={true}
+        importLabel="Import Bank Soal"
+        importMenu={[
+          {
+            label: "Import Excel (.xlsx)",
+            onClick: ({ filters }) => handleOpenImport(filters),
+          },
+          {
+            label: "Download Template (.xlsx)",
+            onClick: handleDownloadTemplate,
+          },
+        ]}
+        showExport={true}
+        exportLabel={exporting ? "Mengekspor..." : "Export Bank Soal"}
+        exportMenu={[
+          {
+            label: "Export Hasil Filter (.xlsx)",
+            onClick: ({ data, filters }) => handleExportSoal(data, filters),
+          },
+          {
+            label: "Export Semua Data (.xlsx)",
+            onClick: ({ allData }) => handleExportSoal(allData, {}),
+          },
+        ]}
       />
 
       <ConfirmDialog
@@ -376,96 +458,62 @@ export default function BankSoalPage() {
         onConfirm={handleDelete}
       />
 
-      <Modal
+      <ImportExcelModal
         isOpen={isImportModalOpen}
-        onClose={() => !importing && setIsImportModalOpen(false)}
+        onClose={() => setIsImportModalOpen(false)}
         title="Import Bank Soal"
-      >
-        <form onSubmit={handleImportSubmit} className="space-y-4">
-          <div className="bg-blue-50 text-blue-800 p-4 rounded-lg text-sm mb-4">
-            <p className="font-bold mb-2">Panduan Import Excel:</p>
-            <ul className="list-disc pl-5 space-y-1">
-              <li>
-                Format file harus <strong>.xlsx</strong>.
-              </li>
-              <li>
-                Baris pertama harus berisi header: <strong>Soal</strong>,{" "}
-                <strong>Opsi A</strong> s/d <strong>Opsi E</strong>,{" "}
-                <strong>Jawaban</strong>, dan <strong>Bobot</strong>.
-              </li>
-              <li>
-                Pilih Guru, Mapel, dan Kelas yang akan menjadi pemilik dari
-                soal-soal ini.
-              </li>
-            </ul>
-          </div>
-
-          <Select
-            label="Guru Pembuat"
-            value={importParams.id_guru}
-            onChange={(e) =>
-              setImportParams({ ...importParams, id_guru: e.target.value })
-            }
-            options={guruOptions}
-            required
-            disabled={importing}
-          />
-
-          <Select
-            label="Mata Pelajaran"
-            value={importParams.id_mapel}
-            onChange={(e) =>
-              setImportParams({ ...importParams, id_mapel: e.target.value })
-            }
-            options={mapelOptions}
-            required
-            disabled={importing}
-          />
-
-          <Select
-            label="Kelas"
-            value={importParams.id_kelas}
-            onChange={(e) =>
-              setImportParams({ ...importParams, id_kelas: e.target.value })
-            }
-            options={kelasOptions}
-            required
-            disabled={importing}
-          />
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Pilih File Excel
-            </label>
-            <input
-              type="file"
-              accept=".xlsx, .xls"
-              onChange={(e) => setImportFile(e.target.files[0])}
-              className="w-full border border-gray-300 rounded p-2 bg-white"
+        onDownloadTemplate={handleDownloadTemplate}
+        guides={[
+          "Header kolom: Soal, Opsi A s/d Opsi E, Jawaban (A–E), dan Bobot.",
+          "Teks dan simbol matematika (<, >, ≤, ≥, ×, ÷, ², √) serta spasi otomatis dinormalisasi menjadi HTML bersih sama seperti input manual.",
+          "Guru, Mapel, dan Kelas otomatis terisi mengikuti filter tabel yang sedang aktif (bisa diubah sebelum import).",
+        ]}
+        extraFields={
+          <div className="space-y-3">
+            <Select
+              label="Guru Pembuat"
+              value={importParams.id_guru}
+              onChange={(e) =>
+                setImportParams((prev) => ({
+                  ...prev,
+                  id_guru: e.target.value,
+                }))
+              }
+              options={guruOptions}
               required
-              disabled={importing}
             />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select
+                label="Mata Pelajaran"
+                value={importParams.id_mapel}
+                onChange={(e) =>
+                  setImportParams((prev) => ({
+                    ...prev,
+                    id_mapel: e.target.value,
+                  }))
+                }
+                options={mapelOptions}
+                required
+              />
+              <Select
+                label="Kelas"
+                value={importParams.id_kelas}
+                onChange={(e) =>
+                  setImportParams((prev) => ({
+                    ...prev,
+                    id_kelas: e.target.value,
+                  }))
+                }
+                options={kelasOptions}
+                required
+              />
+            </div>
           </div>
-
-          <div className="flex justify-end gap-2 mt-6">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setIsImportModalOpen(false)}
-              disabled={importing}
-            >
-              Batal
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={importing || !importFile}
-            >
-              {importing ? "Memproses..." : "Mulai Import"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        }
+        canSubmit={canImportSoal}
+        mapRow={mapSoalRow}
+        onSubmit={handleImportSoal}
+      />
     </DashboardLayout>
   );
 }

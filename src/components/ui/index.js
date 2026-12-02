@@ -487,3 +487,5 @@ export function Pagination({
     </div>
   );
 }
+
+export { default as ImportExcelModal } from "./ImportExcelModal";
