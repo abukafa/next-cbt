@@ -154,44 +154,50 @@ export const PERIOD_OPTIONS = [
 ];
 
 /**
- * Filter items by date period (tgl_mulai / terlambat)
+ * Check if a single exam item matches the selected date period
  * - pekan_ini: 7 hari ke belakang & 7 hari ke depan
  * - bulan_ini: 30 hari ke belakang & 30 hari ke depan
  * - tahun_ini: 365 hari ke belakang
  * - semua: tanpa filter tanggal
  */
+export function matchesPeriod(item, period = "pekan_ini", now = new Date()) {
+  if (!item || !period || period === "semua") return true;
+
+  const tglMulai = item.tgl_mulai ? new Date(item.tgl_mulai) : null;
+  const terlambat = item.terlambat ? new Date(item.terlambat) : null;
+
+  if (!tglMulai && !terlambat) return true;
+
+  const examStart = tglMulai || terlambat;
+  const examEnd = terlambat || tglMulai;
+
+  if (period === "pekan_ini") {
+    const rangeStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const rangeEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    return examEnd >= rangeStart && examStart <= rangeEnd;
+  }
+
+  if (period === "bulan_ini") {
+    const rangeStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const rangeEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return examEnd >= rangeStart && examStart <= rangeEnd;
+  }
+
+  if (period === "tahun_ini") {
+    const rangeStart = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+    return examEnd >= rangeStart;
+  }
+
+  return true;
+}
+
+/**
+ * Filter items by date period (tgl_mulai / terlambat)
+ */
 export function filterByPeriod(items, period = "pekan_ini") {
   if (!Array.isArray(items)) return [];
-  if (period === "semua") return items;
+  if (!period || period === "semua") return items;
 
   const now = new Date();
-
-  return items.filter((item) => {
-    const tglMulai = item.tgl_mulai ? new Date(item.tgl_mulai) : null;
-    const terlambat = item.terlambat ? new Date(item.terlambat) : null;
-
-    if (!tglMulai && !terlambat) return true;
-
-    const examStart = tglMulai || terlambat;
-    const examEnd = terlambat || tglMulai;
-
-    if (period === "pekan_ini") {
-      const rangeStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      const rangeEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-      return examEnd >= rangeStart && examStart <= rangeEnd;
-    }
-
-    if (period === "bulan_ini") {
-      const rangeStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      const rangeEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-      return examEnd >= rangeStart && examStart <= rangeEnd;
-    }
-
-    if (period === "tahun_ini") {
-      const rangeStart = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-      return examEnd >= rangeStart;
-    }
-
-    return true;
-  });
+  return items.filter((item) => matchesPeriod(item, period, now));
 }

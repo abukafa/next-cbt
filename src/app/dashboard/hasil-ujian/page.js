@@ -43,34 +43,20 @@ export default function HasilUjianPage() {
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           {/* FILTER PERIODE */}
-          <div className="inline-flex items-center bg-gray-100 p-1 rounded-lg border border-gray-200 overflow-x-auto no-scrollbar">
+          <select
+            aria-label="Filter Periode"
+            value={periodFilter}
+            onChange={(e) => setPeriodFilter(e.target.value)}
+            className="py-2 pl-3 pr-8 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all cursor-pointer text-gray-700 min-w-[165px]"
+          >
             {PERIOD_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setPeriodFilter(opt.value)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                  periodFilter === opt.value
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
-                }`}
-                title={opt.desc}
-              >
-                <span>{opt.label}</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    periodFilter === opt.value
-                      ? "bg-emerald-700 text-white"
-                      : "bg-gray-200 text-gray-600"
-                  }`}
-                >
-                  {counts[opt.value]}
-                </span>
-              </button>
+              <option key={opt.value} value={opt.value}>
+                {opt.label} ({counts[opt.value]})
+              </option>
             ))}
-          </div>
+          </select>
 
           <div className="relative w-full sm:w-64">
             <input
@@ -78,9 +64,12 @@ export default function HasilUjianPage() {
               placeholder="Cari ujian, mapel, kelas..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none bg-white"
+              className="w-full pl-9 pr-4 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all bg-white"
             />
-            <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
+            <Search
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+              size={16}
+            />
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
 import { DashboardLayout } from "@/components/layout";
@@ -11,17 +11,28 @@ import {
   Input,
   Select,
   ConfirmDialog,
+  ImportExcelModal,
 } from "@/components/ui";
-import * as XLSX from "xlsx";
+import {
+  exportToExcel,
+  downloadImportTemplate,
+  buildExportFilename,
+  pickExcelField,
+} from "@/lib/excelHelper";
+import { cleanPlainField } from "@/lib/htmlNormalizer";
 
 export default function SiswaPage() {
-  const { data: siswaData, error, isLoading, mutate } = useSWR("/api/siswa", fetcher);
+  const {
+    data: siswaData,
+    isLoading,
+    mutate,
+  } = useSWR("/api/siswa", fetcher);
   const { data: kelasData } = useSWR("/api/kelas", fetcher);
   const { data: jurusanData } = useSWR("/api/jurusan", fetcher);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-  const [importFile, setImportFile] = useState(null);
-  const [importing, setImporting] = useState(false);
+  const [importFilterContext, setImportFilterContext] = useState({});
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
 
@@ -67,7 +78,6 @@ export default function SiswaPage() {
     try {
       const url = isEdit ? `/api/siswa/${selectedId}` : "/api/siswa";
       const method = isEdit ? "PUT" : "POST";
-
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
@@ -83,76 +93,107 @@ export default function SiswaPage() {
     }
   };
 
-  const handleImportSubmit = async (e) => {
-    e.preventDefault();
-    if (!importFile) return;
+  const handleDownloadTemplate = () => {
+    downloadImportTemplate({
+      filename: "template-import-siswa.xlsx",
+      sheetName: "Siswa",
+      columns: [
+        { header: "NIS", key: "nis", width: 18, asText: true },
+        { header: "Nama", key: "nama", width: 28 },
+        { header: "Kelas", key: "kelas", width: 14, asText: true },
+        { header: "Jurusan", key: "jurusan", width: 22 },
+      ],
+      sampleRows: [
+        {
+          nis: "0117677600",
+          nama: "Budi Santoso",
+          kelas: importFilterContext.jurusan || "X",
+          jurusan: (Array.isArray(jurusanData) && jurusanData[0]?.jurusan) || "IPA",
+        },
+      ],
+    });
+  };
 
-    setImporting(true);
-    try {
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, { type: "array" });
-        const sheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[sheetName];
-
-        // Convert to JSON
-        const jsonData = XLSX.utils.sheet_to_json(worksheet);
-
-        // Expected columns from excel: NIM, Nama, Kelas, Jurusan
-        // Map keys to API expected keys
-        const mappedData = jsonData
-          .map((row) => ({
-            nim: row["NIM"] || row["nim"],
-            nama: row["Nama"] || row["nama"],
-            jurusan: row["Kelas"] || row["kelas"], // legacy maps Kelas to jurusan
-            id_jurusan: row["Jurusan"] || row["jurusan"], // legacy maps Jurusan to id_jurusan
-          }))
-          .filter((r) => r.nim && r.nama);
-
-        if (mappedData.length === 0) {
-          alert(
-            "Format Excel salah atau kosong. Pastikan ada kolom NIM dan Nama.",
-          );
-          setImporting(false);
-          return;
-        }
-
-        const res = await fetch("/api/siswa/import", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(mappedData),
-        });
-
-        const result = await res.json();
-        if (res.ok) {
-          alert(result.message);
-          setIsImportModalOpen(false);
-          setImportFile(null);
-          mutate();
-        } else {
-          alert(result.error || "Gagal melakukan import data");
-        }
-        setImporting(false);
-      };
-      reader.readAsArrayBuffer(importFile);
-    } catch (error) {
-      console.error(error);
-      alert("Terjadi kesalahan membaca file Excel.");
-      setImporting(false);
+  const handleExportSiswa = (rows, activeFilters = {}) => {
+    if (!rows || rows.length === 0) {
+      alert("Tidak ada data siswa untuk diekspor.");
+      return;
     }
+
+    const filterLabels = [];
+    if (activeFilters.jurusan) filterLabels.push(`kelas-${activeFilters.jurusan}`);
+    if (activeFilters.hasUser) filterLabels.push(`status-${activeFilters.hasUser}`);
+
+    exportToExcel({
+      rows,
+      sheetName: "Data Siswa",
+      filename: buildExportFilename("data-siswa", filterLabels),
+      columns: [
+        { header: "NIS", key: "nim", width: 18, asText: true },
+        { header: "Nama", key: "nama", width: 30 },
+        { header: "Kelas", key: "jurusan", width: 14, asText: true },
+        { header: "Jurusan", key: "id_jurusan", width: 22 },
+        {
+          header: "Status User",
+          width: 14,
+          value: (row) => (row.hasUser ? "Aktif" : "Non-aktif"),
+        },
+      ],
+    });
+  };
+
+  const mapSiswaRow = (row) => {
+    const nim = cleanPlainField(pickExcelField(row, ["NIS", "NIM", "nis", "nim"]));
+    const nama = cleanPlainField(
+      pickExcelField(row, ["Nama", "Nama Lengkap", "Nama Siswa", "nama"]),
+    );
+    if (!nim || !nama) return null;
+
+    const kelasVal =
+      cleanPlainField(pickExcelField(row, ["Kelas", "kelas"])) ||
+      importFilterContext.jurusan ||
+      "";
+    const jurusanVal = cleanPlainField(
+      pickExcelField(row, ["Jurusan", "jurusan", "id_jurusan"]),
+    );
+
+    return {
+      nim,
+      nama,
+      jurusan: kelasVal,
+      id_jurusan: jurusanVal,
+    };
+  };
+
+  const handleImportSiswa = async (validRows) => {
+    const res = await fetch("/api/siswa/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validRows),
+    });
+
+    const result = await res.json();
+    if (!res.ok) {
+      throw new Error(result.error || "Gagal melakukan import data siswa.");
+    }
+
+    alert(result.message);
+    mutate();
   };
 
   const handleToggleUserStatus = async (siswaId, currentStatus) => {
-    // Optimistic UI update could be done here, but let's just wait for API for simplicity
     try {
       const res = await fetch("/api/siswa/user-status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "toggle_single", siswaId }),
       });
+
       if (res.ok) {
         mutate();
+      } else {
+        const result = await res.json();
+        alert(result.error || "Gagal mengubah status user.");
       }
     } catch (err) {
       console.error(err);
@@ -160,15 +201,11 @@ export default function SiswaPage() {
   };
 
   const handleToggleAllUsers = async (targetState) => {
-    if (
-      !confirm(
-        targetState
-          ? "Aktifkan semua user untuk siswa yang belum memiliki akun?"
-          : "Non-aktifkan (hapus) semua akun user siswa?",
-      )
-    ) {
-      return;
-    }
+    const confirmMsg = targetState
+      ? "Apakah Anda yakin ingin MENGAKTIFKAN semua user siswa? (Siswa yang belum punya akun akan dibuatkan akun otomatis dengan password NIS)"
+      : "Apakah Anda yakin ingin MENONAKTIFKAN semua user siswa? Semua siswa tidak akan bisa login!";
+
+    if (!confirm(confirmMsg)) return;
 
     try {
       const res = await fetch("/api/siswa/user-status", {
@@ -208,9 +245,9 @@ export default function SiswaPage() {
   };
 
   const columns = [
-    { label: "NIS", key: "nim", className: "hidden md:table-cell" }, // display from 'nim' field
+    { label: "NIS", key: "nim", className: "hidden md:table-cell" },
     { label: "Nama Siswa", key: "nama" },
-    { label: "Kelas", key: "jurusan" }, // display from 'jurusan' field
+    { label: "Kelas", key: "jurusan" },
     {
       label: "Status User",
       key: "hasUser",
@@ -257,18 +294,40 @@ export default function SiswaPage() {
     },
   ];
 
+  const tableFilters = useMemo(() => {
+    const kelasFilterOptions = (Array.isArray(kelasData) ? kelasData : []).map(
+      (k) => ({
+        value: k.kelas,
+        label: `Kelas ${k.kelas}`,
+      }),
+    );
+
+    return [
+      {
+        key: "jurusan",
+        label: "Semua Kelas",
+        className: "min-w-[130px]",
+        options: kelasFilterOptions,
+      },
+      {
+        key: "hasUser",
+        label: "Semua Status",
+        className: "min-w-[140px]",
+        options: [
+          { value: "active", label: "User Aktif" },
+          { value: "inactive", label: "Non-aktif" },
+        ],
+        filterFn: (row, val) =>
+          val === "active" ? Boolean(row.hasUser) : !row.hasUser,
+      },
+    ];
+  }, [kelasData]);
+
   return (
     <DashboardLayout>
       <div className="mb-6 flex justify-between items-center flex-wrap gap-4">
         <h1 className="text-2xl font-bold text-gray-900">Data Siswa</h1>
         <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            className="hidden md:inline-flex"
-            onClick={() => setIsImportModalOpen(true)}
-          >
-            + Import Excel
-          </Button>
           <div className="flex bg-gray-100 rounded-lg p-1 overflow-hidden shadow-inner mx-2 hidden md:inline-flex">
             <button
               onClick={() => handleToggleAllUsers(true)}
@@ -293,7 +352,34 @@ export default function SiswaPage() {
         isLoading={isLoading}
         searchable={true}
         pagination={true}
-        // using our custom Add button above
+        filters={tableFilters}
+        showImport={true}
+        importLabel="Import Siswa"
+        importMenu={[
+          {
+            label: "Import Excel (.xlsx)",
+            onClick: ({ filters }) => {
+              setImportFilterContext(filters || {});
+              setIsImportModalOpen(true);
+            },
+          },
+          {
+            label: "Download Template (.xlsx)",
+            onClick: handleDownloadTemplate,
+          },
+        ]}
+        showExport={true}
+        exportLabel="Export Siswa"
+        exportMenu={[
+          {
+            label: "Export Hasil Filter (.xlsx)",
+            onClick: ({ data, filters }) => handleExportSiswa(data, filters),
+          },
+          {
+            label: "Export Semua Data (.xlsx)",
+            onClick: ({ allData }) => handleExportSiswa(allData, {}),
+          },
+        ]}
       />
 
       <Modal
@@ -365,63 +451,24 @@ export default function SiswaPage() {
         </form>
       </Modal>
 
-      <Modal
+      <ImportExcelModal
         isOpen={isImportModalOpen}
-        onClose={() => !importing && setIsImportModalOpen(false)}
+        onClose={() => setIsImportModalOpen(false)}
         title="Import Data Siswa"
-      >
-        <form onSubmit={handleImportSubmit} className="space-y-4">
-          <div className="bg-blue-50 text-blue-800 p-4 rounded-lg text-sm mb-4">
-            <p className="font-bold mb-2">Panduan Import Excel:</p>
-            <ul className="list-disc pl-5 space-y-1">
-              <li>
-                Format file harus <strong>.xlsx</strong>.
-              </li>
-              <li>
-                Baris pertama harus berisi header: <strong>NIM</strong>,{" "}
-                <strong>Nama</strong>, <strong>Kelas</strong>,{" "}
-                <strong>Jurusan</strong>.
-              </li>
-              <li>
-                Siswa akan otomatis dibuatkan akun dengan password berupa NIM
-                (menggunakan MD5).
-              </li>
-            </ul>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Pilih File Excel
-            </label>
-            <input
-              type="file"
-              accept=".xlsx, .xls"
-              onChange={(e) => setImportFile(e.target.files[0])}
-              className="w-full border border-gray-300 rounded p-2"
-              required
-              disabled={importing}
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 mt-6">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setIsImportModalOpen(false)}
-              disabled={importing}
-            >
-              Batal
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={importing || !importFile}
-            >
-              {importing ? "Memproses..." : "Mulai Import"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        onDownloadTemplate={handleDownloadTemplate}
+        guides={[
+          "Header kolom yang didukung: NIS (atau NIM), Nama, Kelas, dan Jurusan.",
+          "Angka nol di depan NIS tetap terjaga otomatis.",
+          "Siswa baru otomatis dibuatkan akun login dengan password berupa NIS (duplikat NIS otomatis dilewati).",
+        ]}
+        contextNotice={
+          importFilterContext.jurusan
+            ? `Filter Kelas "${importFilterContext.jurusan}" sedang aktif — baris Excel tanpa kolom Kelas akan otomatis diisi Kelas ${importFilterContext.jurusan}.`
+            : null
+        }
+        mapRow={mapSiswaRow}
+        onSubmit={handleImportSiswa}
+      />
 
       <ConfirmDialog
         isOpen={isConfirmOpen}

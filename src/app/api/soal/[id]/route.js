@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { excelTextToCleanHtml } from "@/lib/htmlNormalizer";
 
 export async function GET(request, { params }) {
   try {
@@ -34,12 +35,12 @@ export async function PUT(request, { params }) {
         id_mapel: parseInt(body.id_mapel),
         id_kelas: parseInt(body.id_kelas),
         bobot: body.bobot !== undefined && body.bobot !== "" ? parseInt(body.bobot) : 1,
-        soal: body.soal,
-        opsi_a: body.opsi_a,
-        opsi_b: body.opsi_b,
-        opsi_c: body.opsi_c,
-        opsi_d: body.opsi_d,
-        opsi_e: body.opsi_e,
+        soal: excelTextToCleanHtml(body.soal, { isOption: false }),
+        opsi_a: excelTextToCleanHtml(body.opsi_a, { isOption: true }),
+        opsi_b: excelTextToCleanHtml(body.opsi_b, { isOption: true }),
+        opsi_c: excelTextToCleanHtml(body.opsi_c, { isOption: true }),
+        opsi_d: excelTextToCleanHtml(body.opsi_d, { isOption: true }),
+        opsi_e: excelTextToCleanHtml(body.opsi_e, { isOption: true }),
         jawaban: body.jawaban,
       },
     });

@@ -1,65 +1,89 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import crypto from "crypto";
+import { cleanPlainField } from "@/lib/htmlNormalizer";
 
 export async function POST(request) {
   try {
     const body = await request.json();
-    // Expect body to be an array of objects
-    // [ { nim: '123', nama: 'John', jurusan: 'MIPA', id_jurusan: 'IPA' }, ... ]
 
     if (!Array.isArray(body) || body.length === 0) {
-      return NextResponse.json({ error: "Data kosong atau format salah" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Data kosong atau format salah" },
+        { status: 400 },
+      );
     }
 
-    // Process in a transaction if possible, or sequentially
+    const existingSiswa = await prisma.siswa.findMany({
+      select: { nim: true },
+    });
+    const existingNims = new Set(existingSiswa.map((s) => s.nim.trim()));
+
     let successCount = 0;
+    let skippedCount = 0;
     let failCount = 0;
 
     for (const row of body) {
-      if (!row.nim || !row.nama) {
+      const nim = cleanPlainField(row.nim);
+      const nama = cleanPlainField(row.nama);
+      const jurusan = cleanPlainField(row.jurusan); // legacy maps Kelas to jurusan
+      const id_jurusan = cleanPlainField(row.id_jurusan); // legacy maps Jurusan to id_jurusan
+
+      if (!nim || !nama) {
         failCount++;
         continue;
       }
 
+      if (existingNims.has(nim)) {
+        skippedCount++;
+        continue;
+      }
+
       try {
-        // Create Siswa
         const newSiswa = await prisma.siswa.create({
           data: {
-            nim: row.nim.toString(),
-            nama: row.nama.toString(),
-            jurusan: row.jurusan?.toString() || "",
-            id_jurusan: row.id_jurusan?.toString() || "",
-          }
+            nim,
+            nama,
+            jurusan,
+            id_jurusan,
+          },
         });
 
-        // Create Admin (login credentials)
-        // Legacy CBT: Password is md5 of the NIM by default
-        const md5Password = crypto.createHash('md5').update(row.nim.toString()).digest('hex');
+        const md5Password = crypto.createHash("md5").update(nim).digest("hex");
 
         await prisma.admin.create({
           data: {
-            username: row.nim.toString(),
+            username: nim,
             password: md5Password,
             level: "siswa",
-            kon_id: newSiswa.id
-          }
+            kon_id: newSiswa.id,
+          },
         });
 
+        existingNims.add(nim);
         successCount++;
       } catch (err) {
-        console.error("Error inserting row:", row, err);
+        console.error("Error inserting siswa row:", row, err);
         failCount++;
       }
     }
 
-    return NextResponse.json({ 
-      success: true, 
-      message: `Berhasil import ${successCount} data. Gagal: ${failCount} data.` 
-    });
+    const parts = [`Berhasil import ${successCount} siswa.`];
+    if (skippedCount > 0) parts.push(`Duplikat dilewati: ${skippedCount}.`);
+    if (failCount > 0) parts.push(`Gagal: ${failCount}.`);
 
+    return NextResponse.json({
+      success: true,
+      successCount,
+      skippedCount,
+      failCount,
+      message: parts.join(" "),
+    });
   } catch (error) {
     console.error("Siswa import API error:", error);
-    return NextResponse.json({ error: "Failed to import data" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to import data" },
+      { status: 500 },
+    );
   }
 }

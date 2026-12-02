@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
-import { filterByPeriod, PERIOD_OPTIONS } from "@/lib/utils";
+import { filterByPeriod, matchesPeriod, PERIOD_OPTIONS } from "@/lib/utils";
 import { DashboardLayout } from "@/components/layout";
 import {
   DataTable,
@@ -317,64 +317,77 @@ export default function UjianPage() {
     },
   ];
 
-  const [periodFilter, setPeriodFilter] = useState("pekan_ini");
-
-  const allUjian = Array.isArray(ujianData) ? ujianData : [];
-  const filteredUjian = useMemo(
-    () => filterByPeriod(allUjian, periodFilter),
-    [allUjian, periodFilter],
+  const allUjian = useMemo(
+    () => (Array.isArray(ujianData) ? ujianData : []),
+    [ujianData],
   );
 
-  const counts = {
-    pekan_ini: filterByPeriod(allUjian, "pekan_ini").length,
-    bulan_ini: filterByPeriod(allUjian, "bulan_ini").length,
-    tahun_ini: filterByPeriod(allUjian, "tahun_ini").length,
-    semua: allUjian.length,
-  };
+  const tableFilters = useMemo(() => {
+    const counts = {
+      pekan_ini: filterByPeriod(allUjian, "pekan_ini").length,
+      bulan_ini: filterByPeriod(allUjian, "bulan_ini").length,
+      tahun_ini: filterByPeriod(allUjian, "tahun_ini").length,
+      semua: allUjian.length,
+    };
 
-  const periodFilterControl = (
-    <div className="inline-flex items-center bg-white p-1 rounded-lg border border-gray-300 shadow-sm overflow-x-auto no-scrollbar">
-      {PERIOD_OPTIONS.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          onClick={() => setPeriodFilter(opt.value)}
-          className={`px-3 py-1 text-xs font-semibold rounded-md transition-all whitespace-nowrap flex items-center gap-1.5 ${
-            periodFilter === opt.value
-              ? "bg-emerald-600 text-white shadow-sm"
-              : "text-gray-600 hover:text-gray-900 hover:bg-gray-100"
-          }`}
-          title={opt.desc}
-        >
-          <span>{opt.label}</span>
-          <span
-            className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-              periodFilter === opt.value
-                ? "bg-emerald-700 text-white"
-                : "bg-gray-100 text-gray-600"
-            }`}
-          >
-            {counts[opt.value]}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
+    const kelasFilterOptions = (Array.isArray(kelasData) ? kelasData : []).map(
+      (k) => ({
+        value: k.kelas,
+        label: `Kelas ${k.kelas}`,
+      }),
+    );
+
+    const mapelFilterOptions = (
+      Array.isArray(mapelData)
+        ? [...mapelData].sort((a, b) => a.nama.localeCompare(b.nama))
+        : []
+    ).map((m) => ({
+      value: m.id.toString(),
+      label: m.nama,
+    }));
+
+    return [
+      {
+        key: "periode",
+        label: "Periode",
+        includeAllOption: false,
+        defaultValue: "pekan_ini",
+        className: "min-w-[165px]",
+        options: PERIOD_OPTIONS.map((opt) => ({
+          value: opt.value,
+          label: `${opt.label} (${counts[opt.value]})`,
+        })),
+        filterFn: (row, val) => matchesPeriod(row, val),
+      },
+      {
+        key: "kelas",
+        label: "Semua Kelas",
+        className: "min-w-[130px]",
+        options: kelasFilterOptions,
+      },
+      {
+        key: "id_mapel",
+        label: "Semua Mapel",
+        className: "min-w-[160px]",
+        options: mapelFilterOptions,
+      },
+    ];
+  }, [allUjian, kelasData, mapelData]);
 
   return (
     <DashboardLayout>
-      <div className="mb-6 flex justify-between items-center">
+      <div className="mb-6 flex justify-between items-center flex-wrap gap-4">
         <h1 className="text-2xl font-bold text-gray-900">Jadwal Ujian</h1>
+        <Button onClick={() => handleOpenModal()}>+ Tambah Ujian</Button>
       </div>
 
       <DataTable
         columns={columns}
-        data={filteredUjian}
+        data={allUjian}
         isLoading={isLoading}
-        onAdd={() => handleOpenModal()}
         searchable={true}
         pagination={true}
-        customFilter={periodFilterControl}
+        filters={tableFilters}
       />
 
       <Modal

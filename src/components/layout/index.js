@@ -157,7 +157,7 @@ export function Sidebar({ isOpen, onClose }) {
                 CBT System
               </span>
               <span className="text-[10px] font-semibold text-emerald-600 uppercase tracking-wider block">
-                SMK Assessment
+                School Assessment
               </span>
             </div>
           </Link>
